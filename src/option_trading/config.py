@@ -32,6 +32,32 @@ class RiskConfig:
     allow_naked_short: bool = False
     """Short straddles/strangles have undefined risk. Off by default."""
 
+    max_net_vega_pct: float = 1.5
+    """Cap on the book's net vega, as % of capital per volatility point.
+
+    This is the diversification limit. `max_positions` counts trades, which
+    says nothing about whether they are the same bet: five long straddles on
+    five underlyings look diversified to a counter but move together, because
+    they are all long volatility. Vega measures that directly. At 1.5% of a
+    5L account, a 10-point IV move is worth ~7,500 either way.
+    """
+
+    max_net_delta_pct: float = 20.0
+    """Cap on the book's net rupee delta, as % of capital.
+
+    These are volatility strategies, so a large directional exposure means
+    something has drifted rather than been chosen - a straddle whose underlying
+    has run is no longer delta-neutral.
+    """
+
+    stock_expiry_buffer_days: int = 3
+    """Close stock-option positions this many days before expiry.
+
+    NSE stock F&O is *physically settled*: a short leg finishing in the money
+    is a share delivery obligation, which on a mid-cap can exceed the whole
+    account. Index options are cash-settled and are not subject to this.
+    """
+
 
 @dataclass
 class ReplacementConfig:

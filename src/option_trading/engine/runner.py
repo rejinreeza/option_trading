@@ -29,6 +29,7 @@ from ..store.recorder import ChainRecorder
 from ..strategies import REGISTRY, Strategy, StrategyContext, build_strategies
 from ..watchlist import resolve_symbols
 from .portfolio import Portfolio
+from .exposure import Exposure, book_exposure, legs_exposure
 from .risk import RiskDecision, RiskManager, scale_proposal
 
 log = logging.getLogger(__name__)
@@ -290,6 +291,14 @@ class Engine:
         except (ValueError, ZeroDivisionError, OverflowError):
             log.debug("Outcome model failed for %s", proposal.label())
             return None
+
+    def book_exposure(self) -> Exposure:
+        """Aggregate greeks across the open book, priced off current chains."""
+        return book_exposure(
+            self.portfolio.open_positions,
+            lambda p: self.chain(p.underlying, p.expiry),
+            self.config.risk_free_rate,
+        )
 
     def outcome_now(self, position: Position) -> Outcome | None:
         """Re-score an open position against the current chain.
@@ -583,6 +592,15 @@ class Engine:
                 continue
 
             reason = force_reason
+
+            # Checked before the strategy's own rules, and not overridable by
+            # them. NSE stock F&O is physically settled: a short leg finishing
+            # in the money becomes a share delivery obligation, which on a
+            # mid-cap can exceed the entire account. Index options are cash
+            # settled and exempt.
+            if reason is None:
+                reason = self._settlement_exit(position, chain)
+
             if reason is None:
                 strategy = self._strategy_for(position.strategy)
                 if strategy is None:
@@ -605,6 +623,30 @@ class Engine:
                 closed.append(settled)
 
         return closed
+
+    def _settlement_exit(self, position: Position, chain: OptionChain) -> str | None:
+        """Force stock options out before physical settlement can bite.
+
+        `is_index` comes off the chain, but is stamped onto the position at
+        entry as well: if a chain ever fails to identify itself, the safe
+        assumption for a position we already know is a stock is not "index".
+        """
+        buffer_days = self.config.risk.stock_expiry_buffer_days
+        if buffer_days <= 0:
+            return None
+
+        is_index = position.meta.get("is_index", chain.is_index)
+        if is_index:
+            return None
+
+        dte = position.days_to_expiry()
+        if dte > buffer_days:
+            return None
+
+        return (
+            f"physical settlement risk: stock option {dte}d from expiry "
+            f"(buffer {buffer_days}d)"
+        )
 
     def close_position(
         self, position: Position, reason: str, chain: OptionChain | None = None
@@ -656,11 +698,25 @@ class Engine:
         if chain is None:
             return None
 
+        # Greek limits are checked here rather than in RiskManager.evaluate
+        # because they need chains, and this is the last point before the
+        # order goes out - so the book being measured is the real one.
+        candidate = legs_exposure(sized.legs, chain, self.config.risk_free_rate)
+        if candidate is not None:
+            breach = self.risk.check_exposure(self.book_exposure(), candidate)
+            if breach:
+                log.info("Entry refused for %s: %s", sized.label(), breach)
+                return None
+
         # Stamp the odds we are accepting onto the trade itself. Without this
         # the number that justified the entry is gone the moment it fills, and
         # there is nothing to compare the position against later.
         ctx = self.context_for(chain)
         entry = self.outcome_for(sized, ctx) if ctx else None
+        # Stamped now because the exit rule must know a stock is a stock even
+        # if a later chain fetch cannot say so.
+        sized.meta = dict(sized.meta, is_index=chain.is_index)
+
         if entry is not None:
             # A fresh dict: `replace` shares the original proposal's meta, and
             # the one-lot template is reused across ticks.

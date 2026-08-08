@@ -363,6 +363,28 @@ def cmd_positions(args, config: AppConfig) -> int:
     else:
         console.print("[dim]No open positions.[/dim]")
 
+    if positions:
+        exposure = engine.book_exposure()
+        limits = config.risk
+        vega_limit = limits.capital * limits.max_net_vega_pct / 100.0
+        delta_limit = limits.capital * limits.max_net_delta_pct / 100.0
+
+        def against(value: float, limit: float) -> str:
+            if limit <= 0:
+                return "[dim]no limit[/dim]"
+            used = abs(value) / limit * 100
+            colour = "red" if used > 100 else "yellow" if used > 75 else "green"
+            return f"[{colour}]{used:.0f}% of {money(limit)}[/{colour}]"
+
+        console.print(
+            f"\n[bold]Exposure[/bold]  {exposure}"
+            + (f"  [yellow]({exposure.unpriced} unpriced)[/yellow]" if exposure.unpriced else "")
+        )
+        console.print(
+            f"  net vega  {against(exposure.vega, vega_limit)}"
+            f"   net delta  {against(exposure.delta, delta_limit)}"
+        )
+
     stats = engine.portfolio.stats()
 
     # Realized P&L is already net of entry and exit charges, while a mark is

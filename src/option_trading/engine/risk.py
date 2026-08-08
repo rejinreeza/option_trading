@@ -103,6 +103,39 @@ class RiskManager:
 
         return self._size(proposal, portfolio, available_funds)
 
+    def check_exposure(self, book, candidate) -> str | None:
+        """Whether adding `candidate` keeps the book inside its greek limits.
+
+        Both arguments are `Exposure`. Returns a rejection reason, or None.
+
+        This is the diversification gate, and it is checked in greek units
+        rather than by counting correlated names because that is where the
+        shared risk actually lives - five long straddles are one large vega
+        bet however many different underlyings they span.
+        """
+        capital = self.config.capital
+        if capital <= 0:
+            return None
+
+        combined_vega = book.vega + candidate.vega
+        vega_limit = capital * self.config.max_net_vega_pct / 100.0
+        if vega_limit > 0 and abs(combined_vega) > vega_limit:
+            direction = "long" if combined_vega > 0 else "short"
+            return (
+                f"net vega would reach {combined_vega:+,.0f}/pt ({direction} vol), "
+                f"over the {vega_limit:,.0f} limit"
+            )
+
+        combined_delta = book.delta + candidate.delta
+        delta_limit = capital * self.config.max_net_delta_pct / 100.0
+        if delta_limit > 0 and abs(combined_delta) > delta_limit:
+            return (
+                f"net delta would reach {combined_delta:+,.0f}, "
+                f"over the {delta_limit:,.0f} limit"
+            )
+
+        return None
+
     def _size(
         self, proposal: Proposal, portfolio: Portfolio, available_funds: float
     ) -> RiskDecision:

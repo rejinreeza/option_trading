@@ -377,7 +377,48 @@ capital. Strategies always propose one lot; this is what sizes them.
 - `max_daily_loss_pct` — halts *new* entries for the day (counts unrealised too)
 - `max_deployed_pct` — cap on total premium + margin at risk
 - `max_positions` / `max_positions_per_underlying`
+- `max_net_vega_pct` / `max_net_delta_pct` — the diversification limits
+- `stock_expiry_buffer_days` — forced exit before physical settlement
 - `allow_naked_short` — off by default
+
+### Diversification is measured in greeks, not names
+
+`max_positions` caps the *count* of trades, which says nothing about whether
+they are the same bet. Five long straddles on five different underlyings look
+diversified to a position counter and to a per-underlying limit, but they are
+one large bet that volatility rises — and that is exactly what this engine did
+on 2026-08-03, filling five slots with five long-vega trades in a single tick.
+
+So the book's aggregate greeks are capped instead:
+
+```
+Exposure  delta +400,638 gamma +40,089 theta -3,088/day vega +3,286/pt
+  net vega  44% of 7,500     net delta  401% of 100,000
+```
+
+Modelling correlation properly would need a covariance matrix estimated from
+price history, which this project does not have and could not validate. Greeks
+measure the shared exposure *directly* rather than inferring it: whatever the
+names, long-vol trades add to net vega, and net vega is what loses money
+together.
+
+Netting is deliberate — a short-vol candidate against a long-vol book reduces
+risk and is allowed through. Limits are checked in `try_enter`, at the last
+point before the order goes out, so the book being measured is the real one.
+
+**These gate new entries; they do not unwind existing drift.** The delta figure
+above is real: straddles opened at the money whose underlyings have since run.
+Nobody chose that exposure, it accumulated, and closing positions to correct it
+is a churn decision the engine does not make for you.
+
+### Physical settlement
+
+NSE stock F&O is **physically settled**. A short leg finishing in the money is a
+share delivery obligation, which on a mid-cap can exceed the whole account.
+Stock positions are therefore force-closed `stock_expiry_buffer_days` (default
+3) before expiry — checked before the strategy's own exit rules and not
+overridable by them. Index options are cash-settled and exempt, since forcing
+them out early would only cost money.
 
 **Risk is measured to the stop, not to the theoretical worst case.** The engine
 enforces that stop on every tick, and sizing a straddle as though it will be
@@ -492,7 +533,7 @@ compare the fills against what you'd actually have gotten.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 204 tests
+python -m pytest tests/ -q     # 221 tests
 ```
 
 No network access — everything runs against synthetic chains built from
@@ -513,7 +554,7 @@ src/option_trading/
   data/            NSE client, OptionChain, lot sizes
   strategies/      straddle, strangle, spreads + registry
   brokers/         Broker interface, PaperBroker
-  engine/          risk sizing, portfolio, runner loop
+  engine/          risk sizing, portfolio greeks, runner loop
   store/           JSONL trade log, position state, chain recorder
   watchlist.py     watchlist files and @token expansion
   cli.py           every command above
