@@ -18,9 +18,13 @@ NIFTYNXT50) and the 208 stocks with listed F&O contracts.
                   └──────┬───────┘
                          │  Proposal (legs, max loss, breakevens)
                   ┌──────▼───────┐
+                  │ analytics/   │ score it: probability of profit, EV
+                  └──────┬───────┘
+                         │  Outcome (edge)
+                  ┌──────▼───────┐
                   │ engine/risk  │ size it, or refuse it
                   └──────┬───────┘
-                         │  sized Proposal
+                         │  sized Proposal — best edge funded first
                   ┌──────▼───────┐
                   │ brokers/     │ fill it (paper today, Kite/Angel later)
                   └──────┬───────┘
@@ -32,7 +36,13 @@ NIFTYNXT50) and the 208 stocks with listed F&O contracts.
 
 ## Quickstart
 
+Needs Python 3.11+ and [uv](https://docs.astral.sh/uv/). No API key, no broker
+account — the data source is NSE's public option-chain endpoints.
+
 ```bash
+git clone https://github.com/rejinreeza/option_trading.git
+cd option_trading
+
 uv venv --python 3.12
 uv pip install -e ".[dev]"
 cp config.example.yaml config.yaml
@@ -43,6 +53,9 @@ python -m option_trading scan
 # run the engine (paper mode)
 python -m option_trading run
 ```
+
+Nothing trades until you run `run`, and even then only into a local paper
+ledger. `scan` has no path to a broker at all.
 
 ## Commands
 
@@ -333,6 +346,37 @@ structure's max loss — or by nothing at all, for a naked short.
 If a trade is too big for the budget, it is **shrunk to fit** rather than
 rejected — a smaller version of a good trade is still a good trade.
 
+## Configuration
+
+Everything lives in `config.yaml`, which overrides the defaults in
+`src/option_trading/config.py`. Omit any block and its defaults apply.
+
+| Block | Controls | Detail |
+|---|---|---|
+| `underlyings` | What to watch | [Choosing what to watch](#choosing-what-to-watch) |
+| `risk` | Capital, position caps, per-trade budget, naked shorts | [Risk management](#risk-management) |
+| `execution` | Paper vs live, fill model, slippage, brokerage | [Notes on correctness](#notes-on-correctness) |
+| `filters` | Liquidity floors applied before any strategy sees a strike | — |
+| `data` | Poll interval, cache TTL, retries, state directory, scan budget | [Scan budget](#scan-budget) |
+| `market` | Session open, close, and square-off times | — |
+| `strategies` | Which strategies run, and every parameter each takes | [Strategies](#strategies) |
+| `replacement` | Evicting a holding for a better candidate (off by default) | [Replacing a holding](#replacing-a-holding) |
+| `risk_free_rate` | Annual rate used in Black-Scholes, ~6.5% for INR | — |
+
+`option-trading strategies --params` prints every tunable parameter with its
+default, which is more reliable than a table here that can drift out of date.
+
+Three settings are worth understanding before changing them:
+
+- **`risk.allow_naked_short`** — off by default. `short_straddle` and
+  `short_strangle` do not run without it, because they can lose more than the
+  margin blocked. There is no upper bound on the loss.
+- **`execution.fill_model`** — `cross` pays the ask and hits the bid. `mid` is
+  optimistic and is the most common reason a strategy looks profitable on paper
+  and loses money live.
+- **`execution.mode: live`** — refused. There is no broker adapter; see
+  [Going live](#going-live).
+
 ## Notes on correctness
 
 A few things here are less obvious than they look, and getting them wrong is
@@ -426,6 +470,8 @@ src/option_trading/
   brokers/         Broker interface, PaperBroker
   engine/          risk sizing, portfolio, runner loop
   store/           JSONL trade log + position state
+  watchlist.py     watchlist files and @token expansion
+  cli.py           every command above
 ```
 
 ## Disclaimer
