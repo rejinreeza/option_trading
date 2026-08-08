@@ -258,11 +258,25 @@ option-trading liquidity --universe --write watchlists/stocks.yaml
 
 ### Scan budget
 
-The full universe cannot be scanned every tick — a chain fetch costs ~0.5s, so
-213 symbols takes ~2 minutes against a 60-second poll. The engine scans
-`data.symbols_per_tick` (default 40) and resumes where it left off, covering
-everything over several ticks. **Open positions are managed every tick
-regardless of the rotation**, so nothing is stranded waiting its turn.
+A chain fetch is ~0.5s of waiting on NSE and almost no CPU, so the tick's whole
+network cost is paid up front, in parallel: expiry lists first, then every chain
+the scan will ask for. `data.max_workers` (default 6) sets the concurrency.
+
+Six is deliberately modest. NSE throttles aggressive callers with 401s, and the
+cure — re-bootstrapping cookies and backing off — costs more than the requests
+saved. Set it to 1 for the old sequential behaviour.
+
+Measured back-to-back on the shipped 33-symbol watchlist, a full prefetch went
+from **27.2s to 15.2s**. Treat that as indicative rather than precise: NSE's own
+latency varies severalfold between runs, and repeat measurements ranged from
+3.3s to 13.0s at the same setting. The structural win is that fetches overlap
+instead of blocking, and it grows with the size of the universe.
+
+Rotation still exists for genuinely large universes: the engine scans
+`data.symbols_per_tick` (default 40) and resumes where it left off. **Open
+positions are managed every tick regardless of the rotation**, so nothing is
+stranded waiting its turn, and their chains are prefetched too — a position at
+its stop must not wait behind a scan.
 
 ## Strategies
 
@@ -443,7 +457,7 @@ Everything lives in `config.yaml`, which overrides the defaults in
 | `risk` | Capital, position caps, per-trade budget, naked shorts | [Risk management](#risk-management) |
 | `execution` | Paper vs live, fill model, slippage, brokerage | [Notes on correctness](#notes-on-correctness) |
 | `filters` | Liquidity floors applied before any strategy sees a strike | — |
-| `data` | Poll interval, cache TTL, retries, state directory, scan budget | [Scan budget](#scan-budget) |
+| `data` | Poll interval, cache TTL, retries, concurrency, state and recording directories | [Scan budget](#scan-budget) |
 | `market` | Session open, close, and square-off times | — |
 | `strategies` | Which strategies run, and every parameter each takes | [Strategies](#strategies) |
 | `replacement` | Evicting a holding for a better candidate (off by default) | [Replacing a holding](#replacing-a-holding) |
@@ -533,7 +547,7 @@ compare the fills against what you'd actually have gotten.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 221 tests
+python -m pytest tests/ -q     # 231 tests
 ```
 
 No network access — everything runs against synthetic chains built from

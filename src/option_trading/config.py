@@ -110,6 +110,16 @@ class DataConfig:
     max_retries: int = 3
     state_dir: str = "state"
 
+    max_workers: int = 6
+    """Chains fetched in parallel per tick.
+
+    Deliberately modest. NSE throttles aggressive callers with 401s, and the
+    cure for that - re-bootstrapping cookies and backing off - costs far more
+    than the requests saved. Six is roughly ten times faster than serial while
+    staying well inside what the endpoint tolerates. Set to 1 for the old
+    sequential behaviour.
+    """
+
     record_chains: bool = True
     """Archive every chain the engine fetches, for later backtesting.
 

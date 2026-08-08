@@ -8,7 +8,9 @@ and a position at its stop must not wait behind a scan of 200 stocks.
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
@@ -92,6 +94,7 @@ class Engine:
         )
 
         self._chains: dict[str, OptionChain] = {}
+        self._chain_lock = threading.Lock()
         self._contexts: dict[str, StrategyContext] = {}
         self._exit_strategies: dict[str, Strategy] = {}
         self.allow_stale = False
@@ -105,17 +108,88 @@ class Engine:
         return f"{underlying}:{expiry.isoformat()}"
 
     def chain(self, underlying: str, expiry: date) -> OptionChain | None:
-        """Fetch a chain, memoised for the duration of a tick."""
+        """Fetch a chain, memoised for the duration of a tick.
+
+        Safe to call from several threads: the memo is guarded, and a duplicate
+        fetch racing on the same key is wasteful but harmless.
+        """
         key = self._key(underlying, expiry)
-        if key in self._chains:
-            return self._chains[key]
+        with self._chain_lock:
+            if key in self._chains:
+                return self._chains[key]
         try:
             chain = self.client.chain(underlying, expiry)
         except NSEError as exc:
             log.warning("Chain fetch failed for %s: %s", key, exc)
             return None
-        self._chains[key] = chain
+        with self._chain_lock:
+            self._chains[key] = chain
         return chain
+
+    def prefetch(self, pairs) -> int:
+        """Warm the memo for several (underlying, expiry) pairs at once.
+
+        A chain fetch is ~0.5s of waiting on NSE, almost none of it CPU, so
+        doing them one at a time is what forced the scan-rotation workaround in
+        the first place. Returns the number newly fetched.
+
+        Failures are swallowed here exactly as they are in `chain` - a symbol
+        that cannot be fetched is skipped by the caller a moment later.
+        """
+        with self._chain_lock:
+            missing = [p for p in pairs if self._key(*p) not in self._chains]
+        if not missing:
+            return 0
+
+        workers = max(1, min(self.config.data.max_workers, len(missing)))
+        if workers == 1:
+            for underlying, expiry in missing:
+                self.chain(underlying, expiry)
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(lambda pair: self.chain(*pair), missing))
+
+        with self._chain_lock:
+            return sum(1 for p in missing if self._key(*p) in self._chains)
+
+    def _expiries(self, underlying: str) -> list[date]:
+        try:
+            return self.client.expiries(underlying)
+        except NSEError as exc:
+            log.warning("Expiry lookup failed for %s: %s", underlying, exc)
+            return []
+
+    def prefetch_for_scan(self, symbols: list[str]) -> int:
+        """Fetch every chain this tick's scan will ask for, in parallel.
+
+        Expiry lists come first and are themselves fetched concurrently, since
+        which chain a strategy wants cannot be known without them.
+        """
+        if not symbols or not self.strategies:
+            return 0
+
+        workers = max(1, min(self.config.data.max_workers, len(symbols)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            expiries = dict(zip(symbols, pool.map(self._expiries, symbols)))
+
+        today = date.today()
+        wanted: list[tuple[str, date]] = []
+        for underlying, available in expiries.items():
+            for strategy in self.strategies:
+                expiry = self._pick_expiry(strategy, available, today)
+                if expiry and (underlying, expiry) not in wanted:
+                    wanted.append((underlying, expiry))
+
+        return self.prefetch(wanted)
+
+    def _pick_expiry(self, strategy: Strategy, expiries, today: date) -> date | None:
+        """Nearest expiry inside this strategy's DTE window. No network."""
+        min_dte = strategy.param("min_dte", self.config.filters.min_days_to_expiry)
+        max_dte = strategy.param("max_dte", self.config.filters.max_days_to_expiry)
+        for expiry in expiries:
+            if min_dte <= (expiry - today).days <= max_dte:
+                return expiry
+        return None
 
     def active_chain(self, underlying: str) -> OptionChain | None:
         """The chain the engine would trade for this underlying right now."""
@@ -139,20 +213,8 @@ class Engine:
         a condor wants more. Handing every strategy the single nearest expiry
         would silently starve any of them whose min_dte exceeds it.
         """
-        min_dte = strategy.param("min_dte", self.config.filters.min_days_to_expiry)
-        max_dte = strategy.param("max_dte", self.config.filters.max_days_to_expiry)
-
-        try:
-            expiries = self.client.expiries(underlying)
-        except NSEError as exc:
-            log.warning("Expiry lookup failed for %s: %s", underlying, exc)
-            return None
-
-        today = date.today()
-        for expiry in expiries:
-            if min_dte <= (expiry - today).days <= max_dte:
-                return self.chain(underlying, expiry)
-        return None
+        expiry = self._pick_expiry(strategy, self._expiries(underlying), date.today())
+        return self.chain(underlying, expiry) if expiry else None
 
     def context_for(self, chain: OptionChain) -> StrategyContext | None:
         """Assemble the volatility picture a strategy needs, once per chain."""
@@ -222,6 +284,11 @@ class Engine:
         symbols = underlyings if underlyings is not None else self.resolve_underlyings()
         if rotate:
             symbols = self._rotate(symbols)
+
+        # Everything below is CPU-bound once the data is in hand, so the whole
+        # tick's network cost is paid here, in parallel, rather than one
+        # blocking fetch at a time inside the loop.
+        self.prefetch_for_scan(symbols)
 
         for underlying in symbols:
             for strategy in self.strategies:
@@ -585,7 +652,13 @@ class Engine:
         """Close positions that hit an exit rule. `force_reason` closes everything."""
         closed: list[Position] = []
 
-        for position in list(self.portfolio.open_positions):
+        # Open positions are marked every tick, so their chains are the one set
+        # of fetches that can never be skipped. Getting them in parallel keeps
+        # a position at its stop from waiting behind the rest of the book.
+        open_positions = list(self.portfolio.open_positions)
+        self.prefetch([(p.underlying, p.expiry) for p in open_positions])
+
+        for position in open_positions:
             chain = self.chain(position.underlying, position.expiry)
             if chain is None:
                 log.warning("No chain to mark %s; holding", position.label())
