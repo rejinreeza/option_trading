@@ -1,0 +1,26 @@
+# Index underlyings to trade.
+#
+# Indices are cash-settled, so there is no physical delivery risk on a short
+# leg that expires in the money. They also carry the tightest spreads and the
+# deepest option chains, which makes them the safest place to run automated
+# strategies.
+#
+# Set `enabled: false` to park a symbol without deleting it.
+
+symbols:
+  - name: NIFTY
+    note: Weekly expiries, deepest chain, 50-point strikes
+
+  - name: BANKNIFTY
+    note: Monthly only now; large lot value, so sizing often blocks it
+
+  - name: FINNIFTY
+    note: Monthly; thinner than NIFTY
+
+  - name: MIDCPNIFTY
+    enabled: false
+    note: Wider spreads than the large-cap indices
+
+  - name: NIFTYNXT50
+    enabled: false
+    note: Thin chain, use with care

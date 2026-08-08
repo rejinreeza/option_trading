@@ -1,0 +1,77 @@
+# Stock underlyings to trade.
+#
+# PHYSICAL SETTLEMENT: NSE settles stock F&O in shares, not cash. A short
+# leg left to expire in the money becomes a delivery obligation. The engine
+# squares off at 15:15 and exits before expiry, but this is the reason to
+# keep this list to names you actually understand.
+#
+# Ranked by measured ATM liquidity on 03-Aug-2026.
+# Of 205 F&O stocks sampled, only 43 met spread<=2%, OI>=500, volume>=500.
+# The rest are left out deliberately - wide markets eat the edge.
+#
+# Re-rank any time with:  option-trading liquidity --top 30
+#
+# Stock IV runs far above index IV, which is why iron_condor and
+# short_straddle can only fire here.
+
+symbols:
+  - name: BSE
+    note: spread 0.59%, IV 38%, lot value ~7.3L
+  - name: RELIANCE
+    note: spread 0.67%, IV 18%, lot value ~6.5L
+  - name: HDFCLIFE
+    note: spread 0.74%, IV 22%, lot value ~6.1L
+  - name: INDIGO
+    note: spread 0.82%, IV 26%, lot value ~7.8L
+  - name: MCX
+    note: spread 0.87%, IV 38%, lot value ~6.1L
+  - name: SBIN
+    note: spread 0.96%, IV 25%, lot value ~7.7L
+  - name: CDSL
+    note: spread 1.05%, IV 32%, lot value ~6.3L
+  - name: IOC
+    note: spread 1.06%, IV 24%, lot value ~6.8L
+  - name: HCLTECH
+    note: spread 1.12%, IV 27%, lot value ~5.4L
+  - name: ICICIBANK
+    note: spread 1.18%, IV 18%, lot value ~10.0L
+  - name: TCS
+    note: spread 1.19%, IV 27%, lot value ~5.3L
+  - name: TRENT
+    note: spread 1.21%, IV 32%, lot value ~6.8L
+  - name: JIOFIN
+    note: spread 1.24%, IV 28%, lot value ~6.0L
+  - name: ADANIPORTS
+    note: spread 1.25%, IV 25%, lot value ~8.0L
+  - name: NATIONALUM
+    note: spread 1.26%, IV 34%, lot value ~6.6L
+  - name: KAYNES
+    note: spread 1.26%, IV 57%, lot value ~5.7L
+  - name: HDFCBANK
+    note: spread 1.28%, IV 21%, lot value ~4.9L
+  - name: MARUTI
+    note: spread 1.29%, IV 28%, lot value ~7.1L
+  - name: KPITTECH
+    note: spread 1.30%, IV 37%, lot value ~4.6L
+  - name: ADANIPOWER
+    note: spread 1.32%, IV 33%, lot value ~7.5L
+  - name: LT
+    note: spread 1.33%, IV 19%, lot value ~6.9L
+  - name: HEROMOTOCO
+    note: spread 1.33%, IV 28%, lot value ~8.1L
+  - name: CANBK
+    note: spread 1.41%, IV 28%, lot value ~8.4L
+  - name: CGPOWER
+    note: spread 1.42%, IV 31%, lot value ~7.3L
+  - name: TATAPOWER
+    note: spread 1.43%, IV 20%, lot value ~5.5L
+  - name: HINDALCO
+    note: spread 1.46%, IV 30%, lot value ~6.8L
+  - name: PERSISTENT
+    note: spread 1.47%, IV 40%, lot value ~6.9L
+  - name: BAJFINANCE
+    note: spread 1.57%, IV 24%, lot value ~8.6L
+  - name: ETERNAL
+    note: spread 1.57%, IV 31%, lot value ~7.3L
+  - name: BAJAJ-AUTO
+    note: spread 1.59%, IV 22%, lot value ~8.6L

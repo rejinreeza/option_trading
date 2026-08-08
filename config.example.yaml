@@ -1,0 +1,96 @@
+# Copy to config.yaml and edit. Anything omitted falls back to the defaults
+# in src/option_trading/config.py.
+
+underlyings:
+  - NIFTY
+  - BANKNIFTY
+  # Stock options work too, but spreads are wider and only monthly expiries
+  # exist, so the liquidity filters below reject most of them.
+  # - RELIANCE
+  # - HDFCBANK
+
+risk:
+  capital: 500000
+  max_positions: 5
+  max_positions_per_underlying: 1
+  max_risk_per_trade_pct: 2.0      # cap on one trade's worst case, % of capital
+  max_daily_loss_pct: 4.0          # halts new entries for the day
+  max_deployed_pct: 50.0           # cap on total premium + margin at risk
+  max_lots_per_leg: 10
+  allow_naked_short: false         # short straddles/strangles have unbounded loss
+
+execution:
+  mode: paper                      # 'live' needs a broker adapter; not implemented
+  fill_model: cross                # cross = pay ask / hit bid. 'mid' is optimistic.
+  slippage_pct: 0.25               # extra adverse slippage on top of the fill model
+  brokerage_per_order: 20.0
+  require_two_sided_quote: true
+
+filters:
+  max_spread_pct: 8.0              # reject strikes wider than this bid-ask
+  min_open_interest: 100
+  min_volume: 0
+  min_days_to_expiry: 1
+  max_days_to_expiry: 45
+  min_premium: 1.0
+
+data:
+  poll_interval_secs: 60
+  cache_ttl_secs: 20
+  request_timeout_secs: 20
+  max_retries: 3
+  state_dir: state
+
+market:
+  open_time: "09:15"
+  close_time: "15:30"
+  square_off_time: "15:15"         # force-close everything at this time
+
+risk_free_rate: 0.065
+
+# Per-strategy parameters override the class defaults.
+# See `option-trading strategies --params` for every available knob.
+strategies:
+  - name: long_straddle
+    enabled: true
+    max_iv_rank: 35               # buy vol only when it is cheap vs its history
+    max_iv_abs: 22                # fallback while IV history is still building
+    min_dte: 3
+    max_dte: 30
+    target_pct: 50                # take profit at +50% of premium paid
+    stop_pct: 35
+
+  - name: long_strangle
+    enabled: false
+    target_delta: 0.25
+
+  - name: iron_condor
+    enabled: false
+    short_delta: 0.20
+    wing_steps: 5
+    min_iv_rank: 55
+
+  # Both of these can lose more than the margin blocked. Enabling them also
+  # requires risk.allow_naked_short: true.
+  - name: short_straddle
+    enabled: false
+  - name: short_strangle
+    enabled: false
+  - name: iron_butterfly
+    enabled: false
+
+# Evicting a held position in favour of a materially better candidate.
+# Off by default. This actively trades your book against a model whose EV
+# measures execution edge, not forecast profit: it raises turnover and costs
+# with certainty and improves outcomes only if that edge signal is real.
+#
+# Note it is conservative by construction. The EV measure is risk-neutral, so
+# holding is worth roughly the exit spread you save while a new trade costs
+# roughly the entry spread you pay. A swap only clears its own costs when the
+# current prices are genuinely off the model - which in practice means the
+# held structure has decayed into something the market now prices richly.
+replacement:
+  enabled: false
+  min_improvement: 2000.0    # rupees the candidate must win by, after both sides' costs
+  min_hold_minutes: 60       # a fresh position is immune this long
+  max_per_day: 3             # counted from the ledger, so a restart cannot reset it

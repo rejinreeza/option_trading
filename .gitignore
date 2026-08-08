@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# runtime state - trades, ledger, IV history, cached chains
+state/
+cache/
+config.yaml
+*.log
+
+# local Claude Code tool permissions, machine-specific
+.claude/settings.local.json
