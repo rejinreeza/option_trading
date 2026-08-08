@@ -17,6 +17,8 @@ from datetime import date, datetime
 from ..analytics.ivhistory import IVHistory
 from ..analytics.probability import Outcome
 from ..analytics.probability import evaluate as evaluate_outcome
+from ..analytics.termstructure import TermStructure
+from ..analytics.termstructure import build as build_term_structure
 from ..brokers.base import Broker
 from ..brokers.paper import PaperBroker
 from ..config import AppConfig
@@ -96,6 +98,7 @@ class Engine:
         self._chains: dict[str, OptionChain] = {}
         self._chain_lock = threading.Lock()
         self._contexts: dict[str, StrategyContext] = {}
+        self._term_structures: dict[str, TermStructure | None] = {}
         self._exit_strategies: dict[str, Strategy] = {}
         self.allow_stale = False
         """Set by --ignore-market-hours, so an out-of-hours dry run still works."""
@@ -216,6 +219,29 @@ class Engine:
         expiry = self._pick_expiry(strategy, self._expiries(underlying), date.today())
         return self.chain(underlying, expiry) if expiry else None
 
+    def term_structure(self, underlying: str, limit: int = 4) -> TermStructure | None:
+        """ATM IV across the next few expiries, memoised for the tick.
+
+        Costs one chain fetch per expiry, so it is deliberately not part of
+        every scan - only strategies that gate on the slope pay for it, and the
+        chains are fetched in parallel when they do.
+        """
+        if underlying in self._term_structures:
+            return self._term_structures[underlying]
+
+        expiries = self._expiries(underlying)[:limit]
+        if len(expiries) < 2:
+            self._term_structures[underlying] = None
+            return None
+
+        self.prefetch([(underlying, expiry) for expiry in expiries])
+        chains = [self.chain(underlying, expiry) for expiry in expiries]
+
+        structure = build_term_structure(underlying, chains, self.config.risk_free_rate)
+        result = structure if len(structure.points) >= 2 else None
+        self._term_structures[underlying] = result
+        return result
+
     def context_for(self, chain: OptionChain) -> StrategyContext | None:
         """Assemble the volatility picture a strategy needs, once per chain."""
         key = self._key(chain.underlying, chain.expiry)
@@ -236,6 +262,7 @@ class Engine:
             ),
             risk_free_rate=self.config.risk_free_rate,
             execution=self.config.execution,
+            term_structure=lambda u=chain.underlying: self.term_structure(u),
         )
         self._contexts[key] = context
         return context
@@ -834,6 +861,7 @@ class Engine:
     def _tick(self, summary: dict) -> dict:
         self._chains.clear()
         self._contexts.clear()
+        self._term_structures.clear()
         self.client.clear_cache()
 
         now = summary["time"]

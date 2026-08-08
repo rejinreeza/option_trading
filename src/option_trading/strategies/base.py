@@ -6,6 +6,7 @@ import logging
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Callable
 from datetime import date, datetime
 
 from ..config import ExecutionConfig, FilterConfig
@@ -27,6 +28,20 @@ class StrategyContext:
     iv_percentile: float | None = None
     risk_free_rate: float = 0.065
     execution: ExecutionConfig = field(default_factory=ExecutionConfig)
+
+    term_structure: Callable[[], object] | None = None
+    """Supplied lazily, because measuring it costs a chain fetch per expiry.
+
+    Only strategies that actually gate on the slope should pay for it, so this
+    is a callable rather than a value.
+    """
+
+    def slope(self) -> float | None:
+        """Back-month ATM IV minus front, in vol points. None when unavailable."""
+        if self.term_structure is None:
+            return None
+        structure = self.term_structure()
+        return structure.slope if structure else None
 
     @property
     def spot(self) -> float:
@@ -93,7 +108,36 @@ class Strategy(ABC):
             return "unknown lot size"
         if ctx.atm_iv is None:
             return "could not determine ATM IV"
-        return self.volatility_gate(ctx)
+        return self.volatility_gate(ctx) or self.term_structure_gate(ctx)
+
+    def term_structure_gate(self, ctx: StrategyContext) -> str | None:
+        """Optional check on the shape of the volatility curve.
+
+        Off unless `min_slope` or `max_slope` is set, because it costs a chain
+        fetch per expiry to measure and most strategies do not need it.
+
+        Where it earns its keep is premium selling. IV rank says how high
+        volatility is against its own history; slope says *why*. Front-month IV
+        above back-month - backwardation - means the market has priced a dated
+        event, and selling into that is selling the risk that is elevated for a
+        reason. A rich IV rank looks identical in both cases.
+        """
+        min_slope = self.param("min_slope")
+        max_slope = self.param("max_slope")
+        if min_slope is None and max_slope is None:
+            return None
+
+        slope = ctx.slope()
+        if slope is None:
+            # Only one expiry, or IV unsolvable on the others. Not a reason to
+            # refuse a trade that every other gate has accepted.
+            return None
+
+        if min_slope is not None and slope < min_slope:
+            return f"term structure {slope:+.1f}pt, below {min_slope:+.1f} (inverted)"
+        if max_slope is not None and slope > max_slope:
+            return f"term structure {slope:+.1f}pt, above {max_slope:+.1f}"
+        return None
 
     def volatility_gate(self, ctx: StrategyContext) -> str | None:
         """Volatility regime check, common to all premium-buying/selling logic.

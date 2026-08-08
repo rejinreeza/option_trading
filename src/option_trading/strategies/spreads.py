@@ -22,6 +22,12 @@ class IronCondor(Strategy):
         "wing_steps": 5,
         "min_iv_rank": 55.0,
         "min_iv_abs": 25.0,
+        # Refuse to sell into a sharply inverted term structure. A rich IV rank
+        # looks identical whether volatility is high because the market is
+        # jumpy or because a dated event is priced into the front month; the
+        # slope is what tells them apart, and the second is not the trade this
+        # strategy is trying to make.
+        "min_slope": -1.0,
         "min_dte": 5,
         "max_dte": 45,
         "exit_dte": 2,

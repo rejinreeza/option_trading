@@ -786,6 +786,50 @@ def cmd_pnl(args, config: AppConfig) -> int:
     return 0
 
 
+def cmd_termstructure(args, config: AppConfig) -> int:
+    """ATM IV across expiries, per underlying."""
+    engine = Engine(config)
+    symbols = [s.upper() for s in args.symbols] if args.symbols else engine.resolve_underlyings()
+
+    table = Table(title="Volatility term structure", box=None, header_style="bold",
+                  title_justify="left")
+    table.add_column("Underlying")
+    for col in ("Front", "Back", "Slope", "Front/Back", "Shape"):
+        table.add_column(col, justify="right")
+
+    inverted = []
+    for symbol in symbols:
+        structure = engine.term_structure(symbol, limit=args.expiries)
+        if structure is None or structure.slope is None:
+            table.add_row(symbol, "[dim]only one expiry[/dim]", "", "", "", "")
+            continue
+
+        shape = structure.shape()
+        colour = {"backwardation": "red", "contango": "green"}.get(shape, "yellow")
+        if structure.is_inverted:
+            inverted.append(symbol)
+
+        table.add_row(
+            symbol,
+            f"{structure.front.days}d {structure.front.iv * 100:.1f}%",
+            f"{structure.back.days}d {structure.back.iv * 100:.1f}%",
+            f"{structure.slope:+.1f}pt",
+            f"{structure.ratio:.2f}x",
+            f"[{colour}]{shape}[/{colour}]",
+        )
+    console.print(table)
+
+    console.print(
+        "\n[dim]Contango (back IV above front) is the ordinary shape. "
+        "Backwardation means the market has priced something dated - earnings, "
+        "a policy decision - and selling front premium into it is selling the "
+        "risk that is elevated for a reason.[/dim]"
+    )
+    if inverted:
+        console.print(f"[yellow]Inverted: {', '.join(inverted)}[/yellow]")
+    return 0
+
+
 def cmd_recordings(args, config: AppConfig) -> int:
     """What chain history has been archived so far."""
     recorder = ChainRecorder(config.recordings_path, enabled=config.data.record_chains)
@@ -1063,6 +1107,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--year", type=int, help="restrict to one calendar year")
     p.add_argument("-u", "--underlying", action="append", help="restrict to a symbol")
     p.set_defaults(func=cmd_pnl)
+
+    p = sub.add_parser("termstructure", help="ATM IV across expiries per underlying")
+    p.add_argument("symbols", nargs="*", help="defaults to the configured watchlist")
+    p.add_argument("--expiries", type=int, default=4, help="how many expiries to measure")
+    p.set_defaults(func=cmd_termstructure)
 
     p = sub.add_parser("recordings", help="show archived chain history for backtesting")
     p.set_defaults(func=cmd_recordings)

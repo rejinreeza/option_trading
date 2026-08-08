@@ -90,6 +90,7 @@ class ShortStraddle(Strategy):
     default_params = {
         # Sell volatility only when it is expensive.
         "min_iv_rank": 70.0,
+        "min_slope": -1.0,
         "min_iv_abs": 30.0,
         "min_dte": 2,
         "max_dte": 21,

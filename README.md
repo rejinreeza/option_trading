@@ -73,6 +73,7 @@ ledger. `scan` has no path to a broker at all.
 | `watchlist` | Resolve the configured symbol list and validate it against NSE. |
 | `liquidity [--universe] [--write PATH]` | Rank symbols by measured ATM liquidity. |
 | `recordings` | Chain history archived so far, for backtesting. |
+| `termstructure [SYMBOLS...]` | ATM IV across expiries: contango or backwardation. |
 
 When a scan finds nothing, it explains why per strategy rather than printing an
 empty table — a silent scan is indistinguishable from a broken one:
@@ -309,6 +310,40 @@ That check prefers **IV rank** (where current IV sits in its own trailing
 history yet — otherwise a fresh install would refuse to trade for its first
 month. IV history builds up as the engine runs; `positions` and `scan` both show
 how many samples exist.
+
+### Term structure
+
+IV rank compares today's volatility against its own trailing 90-day range. Good
+signal, slow to arrive — a fresh install has no history and spends its first
+month on crude absolute bounds. **Term structure needs no history at all**: it
+reads several expiries at one moment and is readable on the very first tick.
+
+```
+$ option-trading termstructure
+
+ Underlying      Front        Back   Slope  Front/Back          Shape
+ NIFTY        3d 10.4%   24d 11.2%  +0.7pt       0.94x           flat
+ RELIANCE    17d 18.8%   80d 12.3%  -6.5pt       1.53x  backwardation
+ SBIN        17d 22.2%   80d 18.4%  -3.8pt       1.21x  backwardation
+ LT          17d 18.2%   80d 22.0%  +3.7pt       0.83x       contango
+```
+
+Contango — back-month IV above front — is the ordinary shape, because more can
+happen in more time. When it inverts, the market has priced something with a
+date on it: earnings, a policy decision, a result. **A rich IV rank looks
+identical either way**, and the two are very different trades.
+
+So the premium-selling strategies carry `min_slope: -1.0` by default and refuse
+to sell into a sharp inversion. Selling front-month premium in backwardation is
+selling the risk that is elevated precisely because it is about to matter.
+
+The floor is -1.0pt rather than zero so solver noise cannot block a trade, and
+the same band decides `is_inverted` — two chains priced at an identical vol can
+differ by a millionth of a point, which is not a signal.
+
+Measuring it costs one chain fetch per expiry, so it is checked **after** the
+IV-rank gate. A candidate rejected on volatility regime never pays for it.
+`min_slope: null` switches it off; `max_slope` rejects steep contango instead.
 
 ## Ranking candidates
 
@@ -547,7 +582,7 @@ compare the fills against what you'd actually have gotten.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 231 tests
+python -m pytest tests/ -q     # 249 tests
 ```
 
 No network access — everything runs against synthetic chains built from
@@ -564,7 +599,7 @@ src/option_trading/
   costs.py         STT, exchange, SEBI, stamp duty, GST
   margin.py        SPAN+exposure approximation, payoff math
   pricing.py       shared fill model (strategies and broker must agree)
-  analytics/       Black-Scholes, greeks, IV solver, IV rank history, POP/EV
+  analytics/       Black-Scholes, greeks, IV solver, IV rank, term structure, POP/EV
   data/            NSE client, OptionChain, lot sizes
   strategies/      straddle, strangle, spreads + registry
   brokers/         Broker interface, PaperBroker

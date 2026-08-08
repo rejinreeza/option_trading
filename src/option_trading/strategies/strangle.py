@@ -116,6 +116,7 @@ class ShortStrangle(_StrangleBase):
     default_params = {
         "target_delta": 0.20,
         "min_iv_rank": 65.0,
+        "min_slope": -1.0,
         "min_iv_abs": 28.0,
         "min_dte": 3,
         "max_dte": 30,
