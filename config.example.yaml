@@ -94,3 +94,12 @@ replacement:
   min_improvement: 2000.0    # rupees the candidate must win by, after both sides' costs
   min_hold_minutes: 60       # a fresh position is immune this long
   max_per_day: 3             # counted from the ledger, so a restart cannot reset it
+
+# Chain recording is configured under `data:` above:
+#   record_chains: true        archive every chain fetched (default: on)
+#   recordings_dir: recordings where to put them
+#
+# Leave it on. NSE publishes no historical option chain and vendors charge for
+# one, so a day you do not record is gone permanently. Every strategy threshold
+# in this project is currently an untested guess; this is what will eventually
+# let you test them.

@@ -18,6 +18,7 @@ from .data.nse import NSEClient, NSEError
 from .engine.runner import Engine
 from .models import OptionType
 from .store.ledger import Ledger
+from .store.recorder import ChainRecorder, iter_chains
 from .strategies import REGISTRY
 from .watchlist import describe_sources
 
@@ -763,6 +764,58 @@ def cmd_pnl(args, config: AppConfig) -> int:
     return 0
 
 
+def cmd_recordings(args, config: AppConfig) -> int:
+    """What chain history has been archived so far."""
+    recorder = ChainRecorder(config.recordings_path, enabled=config.data.record_chains)
+    days = recorder.days()
+
+    if not days:
+        console.print(f"[dim]Nothing recorded yet in {recorder.dir}.[/dim]")
+        if not config.data.record_chains:
+            console.print(
+                "[yellow]Recording is off (data.record_chains). NSE keeps no "
+                "option-chain history, so days not recorded are gone.[/yellow]"
+            )
+        return 0
+
+    table = Table(title="Recorded chain history", box=None, header_style="bold",
+                  title_justify="left")
+    for col in ("Date", "Snapshots", "Symbols", "Size"):
+        table.add_column(col, justify="right")
+    table.columns[0].justify = "left"
+
+    total_snapshots = total_bytes = 0
+    for day in days:
+        chains = list(iter_chains(recorder.dir, day))
+        size = recorder.path_for(day).stat().st_size
+        total_snapshots += len(chains)
+        total_bytes += size
+        table.add_row(
+            f"{day:%Y-%m-%d}",
+            f"{len(chains):,}",
+            f"{len({c.underlying for c in chains})}",
+            f"{size / 1024:,.0f} KB",
+        )
+
+    table.add_section()
+    table.add_row(
+        f"[bold]{len(days)} day(s)[/bold]",
+        f"[bold]{total_snapshots:,}[/bold]",
+        "",
+        f"[bold]{total_bytes / 1024 / 1024:.1f} MB[/bold]",
+    )
+    console.print(table)
+
+    if len(days) > 1:
+        span = (days[-1] - days[0]).days + 1
+        console.print(
+            f"\n[dim]{days[0]:%d-%b} to {days[-1]:%d-%b} ({span} calendar days), "
+            f"averaging {total_bytes / len(days) / 1024 / 1024:.1f} MB per "
+            f"recorded day.[/dim]"
+        )
+    return 0
+
+
 def cmd_watchlist(args, config: AppConfig) -> int:
     engine = Engine(config)
 
@@ -988,6 +1041,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--year", type=int, help="restrict to one calendar year")
     p.add_argument("-u", "--underlying", action="append", help="restrict to a symbol")
     p.set_defaults(func=cmd_pnl)
+
+    p = sub.add_parser("recordings", help="show archived chain history for backtesting")
+    p.set_defaults(func=cmd_recordings)
 
     p = sub.add_parser("strategies", help="list available strategies")
     p.add_argument("--params", action="store_true", help="also show default parameters")

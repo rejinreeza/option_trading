@@ -69,7 +69,11 @@ def make_config(tmp_path, **overrides):
             max_deployed_pct=80.0,
         ),
         execution=ExecutionConfig(slippage_pct=0.0),
-        data=DataConfig(state_dir=str(tmp_path)),
+        # recordings_dir too, or every test engine archives chains into the
+        # real project directory.
+        data=DataConfig(
+            state_dir=str(tmp_path), recordings_dir=str(tmp_path / "recordings")
+        ),
         filters=FilterConfig(),
         # Tests run at arbitrary wall-clock times, so the square-off window is
         # pushed to the last second of the day. The square-off test overrides it.

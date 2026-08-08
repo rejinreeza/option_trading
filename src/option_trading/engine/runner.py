@@ -25,6 +25,7 @@ from ..margin import estimate_margin
 from ..models import Leg, Position, Proposal
 from ..pricing import fill_price
 from ..store.ledger import Ledger
+from ..store.recorder import ChainRecorder
 from ..strategies import REGISTRY, Strategy, StrategyContext, build_strategies
 from ..watchlist import resolve_symbols
 from .portfolio import Portfolio
@@ -68,6 +69,9 @@ class Engine:
             max_retries=config.data.max_retries,
         )
         self.ledger = Ledger(state_dir)
+        self.recorder = ChainRecorder(
+            config.recordings_path, enabled=config.data.record_chains
+        )
         self.portfolio = Portfolio(self.ledger, config.risk.capital)
         self.broker = broker or PaperBroker(
             starting_cash=config.risk.capital,
@@ -678,20 +682,32 @@ class Engine:
     # ---- tick -----------------------------------------------------------
 
     def tick(self) -> dict:
-        """One full cycle. Returns a summary of what happened."""
-        self._chains.clear()
-        self._contexts.clear()
-        self.client.clear_cache()
+        """One full cycle. Returns a summary of what happened.
 
-        now = datetime.now()
+        Whatever the tick decides, every chain it fetched gets archived on the
+        way out - including the early returns. A square-off tick still saw the
+        market, and NSE keeps no history for us to go back for.
+        """
         summary = {
-            "time": now,
+            "time": datetime.now(),
             "opened": [],
             "closed": [],
             "replaced": [],
             "scanned": 0,
+            "recorded": 0,
             "note": "",
         }
+        try:
+            return self._tick(summary)
+        finally:
+            summary["recorded"] = self.recorder.record(list(self._chains.values()))
+
+    def _tick(self, summary: dict) -> dict:
+        self._chains.clear()
+        self._contexts.clear()
+        self.client.clear_cache()
+
+        now = summary["time"]
 
         # Square-off is the closing window of the session, not "any time after
         # 15:15" - a bare `>=` would also match 9pm and force-close the book on
@@ -812,6 +828,8 @@ class Engine:
             parts.append(f"closed {len(summary['closed'])}")
         if summary["opened"]:
             parts.append(f"opened {len(summary['opened'])}")
+        if summary["recorded"]:
+            parts.append(f"recorded {summary['recorded']}")
         if summary["replaced"]:
             # Called out separately: a swap shows up as one close and one open,
             # which reads like two unrelated decisions rather than one.

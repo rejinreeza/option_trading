@@ -14,3 +14,6 @@ config.yaml
 
 # local Claude Code tool permissions, machine-specific
 .claude/settings.local.json
+
+# recorded chain history - regenerate by running the engine
+recordings/

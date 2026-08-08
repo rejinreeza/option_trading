@@ -72,6 +72,7 @@ ledger. `scan` has no path to a broker at all.
 | `strategies [--params]` | Available strategies and every tunable parameter. |
 | `watchlist` | Resolve the configured symbol list and validate it against NSE. |
 | `liquidity [--universe] [--write PATH]` | Rank symbols by measured ATM liquidity. |
+| `recordings` | Chain history archived so far, for backtesting. |
 
 When a scan finds nothing, it explains why per strategy rather than printing an
 empty table — a silent scan is indistinguishable from a broken one:
@@ -175,6 +176,50 @@ afterwards. Open positions are counted separately at the foot of the table.
 `Gross` is reconstructed by adding charges back, since `realized_pnl` is stored
 net of them. The charges column is worth watching on its own: on multi-leg
 structures it is routinely the difference between a winning and a losing month.
+
+## Recording history
+
+**Every threshold in this project is currently a guess.** `max_iv_rank: 35`,
+`max_breakeven_ratio: 0.95`, `short_delta: 0.20`, target 50% / stop 35% — all
+plausible, none tested, because there is nothing to test them against. NSE
+publishes no historical option chain and vendors charge real money for one.
+
+So the engine keeps its own. Every chain it fetches is appended to a gzipped
+JSONL file, one per day, and `recordings` shows what has accumulated:
+
+```
+$ option-trading recordings
+
+Recorded chain history
+ Date        Snapshots  Symbols    Size
+ 2026-08-08         34       33   62 KB
+```
+
+This is on by default (`data.record_chains`) and worth leaving on — a day not
+recorded is gone for good. Budget roughly 10–20 MB per trading day at the
+shipped watchlist size.
+
+Snapshots are deduplicated on NSE's own timestamp, which only advances when the
+exchange publishes a new one, so polling faster than NSE updates costs nothing.
+Recording also runs on the way out of *every* tick, including the early returns
+— a square-off tick still saw the market.
+
+**Derived values are deliberately not stored.** Greeks, solved IV and the
+forward all recompute on read, so improving the pricing code later stays
+testable against the history rather than being frozen into it:
+
+```python
+from option_trading.store.recorder import iter_chains
+
+for chain in iter_chains("recordings"):
+    chain.atm_iv(0.065)                                  # recomputed, not replayed
+    chain.strike_by_delta(0.20, OptionType.CALL, 0.065)
+```
+
+`iter_chains` returns real `OptionChain` objects, which is what makes a replay
+harness straightforward: the same interface the live client provides. A corrupt
+line — a truncated write from an interrupted session — is skipped rather than
+costing the rest of the day.
 
 ## Choosing what to watch
 
@@ -447,7 +492,7 @@ compare the fills against what you'd actually have gotten.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 187 tests
+python -m pytest tests/ -q     # 204 tests
 ```
 
 No network access — everything runs against synthetic chains built from
@@ -469,7 +514,7 @@ src/option_trading/
   strategies/      straddle, strangle, spreads + registry
   brokers/         Broker interface, PaperBroker
   engine/          risk sizing, portfolio, runner loop
-  store/           JSONL trade log + position state
+  store/           JSONL trade log, position state, chain recorder
   watchlist.py     watchlist files and @token expansion
   cli.py           every command above
 ```

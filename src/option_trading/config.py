@@ -83,6 +83,17 @@ class DataConfig:
     request_timeout_secs: int = 20
     max_retries: int = 3
     state_dir: str = "state"
+
+    record_chains: bool = True
+    """Archive every chain the engine fetches, for later backtesting.
+
+    On by default and worth leaving on. NSE publishes no option-chain history,
+    so a day that is not recorded is gone for good - and every strategy
+    threshold in this project is currently an untested guess. Costs a few MB a
+    day; snapshots are deduplicated on NSE's own timestamp.
+    """
+
+    recordings_dir: str = "recordings"
     max_data_age_mins: int = 15
     """Refuse to open positions against a chain snapshot older than this."""
 
@@ -157,6 +168,10 @@ class AppConfig:
     @property
     def state_path(self) -> Path:
         return Path(self.data.state_dir)
+
+    @property
+    def recordings_path(self) -> Path:
+        return Path(self.data.recordings_dir)
 
     @property
     def base_dir(self) -> Path:
