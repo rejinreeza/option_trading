@@ -30,6 +30,7 @@ from ..models import Leg, Position, Proposal
 from ..pricing import fill_price
 from ..store.ledger import Ledger
 from ..store.recorder import ChainRecorder
+from ..tradingdays import sessions_to_expiry
 from ..strategies import REGISTRY, Strategy, StrategyContext, build_strategies
 from ..watchlist import resolve_symbols
 from .portfolio import Portfolio
@@ -739,13 +740,16 @@ class Engine:
         if is_index:
             return None
 
-        dte = position.days_to_expiry()
-        if dte > buffer_days:
+        # Sessions, not calendar days. A weekend inside a 3-day calendar buffer
+        # leaves one actual chance to trade, and against a Monday expiry it
+        # leaves none before expiry day itself.
+        sessions = sessions_to_expiry(position.expiry)
+        if sessions > buffer_days:
             return None
 
         return (
-            f"physical settlement risk: stock option {dte}d from expiry "
-            f"(buffer {buffer_days}d)"
+            f"physical settlement risk: stock option with {sessions} session(s) "
+            f"to expiry (buffer {buffer_days})"
         )
 
     def close_position(

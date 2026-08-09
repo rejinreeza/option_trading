@@ -469,6 +469,18 @@ Stock positions are therefore force-closed `stock_expiry_buffer_days` (default
 overridable by them. Index options are cash-settled and exempt, since forcing
 them out early would only cost money.
 
+**The buffer counts sessions, not calendar days.** It has to. Against the
+25-Aug-2026 expiry, a 3-day *calendar* buffer first fires on Saturday the 22nd,
+burns the weekend, and leaves Monday — one tradable day of a stated three.
+Against a Monday expiry it would be consumed entirely and first get a chance to
+act on expiry day itself, the one day it exists to avoid. Counting sessions
+fires it on Thursday the 20th with three real chances to trade.
+
+NSE trading holidays are not modelled — there is no holiday feed here, and
+inventing one would be worse than the honest undercount. A holiday inside the
+window still shortens the buffer by a day, which is a far smaller error than
+the weekend was, and it errs toward closing early.
+
 **Risk is measured to the stop, not to the theoretical worst case.** The engine
 enforces that stop on every tick, and sizing a straddle as though it will be
 held to zero makes nearly every trade look unaffordable on a retail account.
@@ -582,7 +594,7 @@ compare the fills against what you'd actually have gotten.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 249 tests
+python -m pytest tests/ -q     # 260 tests
 ```
 
 No network access — everything runs against synthetic chains built from
@@ -606,6 +618,7 @@ src/option_trading/
   engine/          risk sizing, portfolio greeks, runner loop
   store/           JSONL trade log, position state, chain recorder
   watchlist.py     watchlist files and @token expansion
+  tradingdays.py   session counting for the settlement buffer
   cli.py           every command above
 ```
 
