@@ -563,3 +563,84 @@ def test_outcome_now_returns_none_without_a_chain(tmp_path):
     position = engine.portfolio.open_positions[0]
     position.underlying = "GONE"
     assert engine.outcome_now(position) is None
+
+
+def test_square_off_window_blocks_entries_on_an_empty_book(tmp_path):
+    """The window is a no-trading window, not just a close-everything trigger.
+
+    Guarding the branch on `and self.portfolio.open_positions` let an empty
+    book fall straight through to the entry path. Live on 2026-08-10 that
+    opened three straddles at 15:16, squared them off at 15:17, reopened at
+    15:18, and churned every two minutes until the close.
+    """
+    engine = make_engine(tmp_path, make_chain(vol=0.15, dte=7))
+    engine.config.market = MarketHours(
+        open_time=time_of_day(0, 0),
+        close_time=time_of_day(23, 59, 59),
+        square_off_time=time_of_day(0, 0),
+    )
+
+    summary = engine.tick()
+
+    assert summary["note"] == "square-off window"
+    assert summary["opened"] == []
+    assert engine.portfolio.open_positions == []
+
+
+def test_square_off_still_closes_a_populated_book(tmp_path):
+    """The fix must not stop the window doing its actual job."""
+    engine = make_engine(tmp_path, make_chain(vol=0.15, dte=7))
+    engine.tick()
+    assert len(engine.portfolio.open_positions) == 1
+
+    engine.config.market = MarketHours(
+        open_time=time_of_day(0, 0),
+        close_time=time_of_day(23, 59, 59),
+        square_off_time=time_of_day(0, 0),
+    )
+    summary = engine.tick()
+
+    assert len(summary["closed"]) == 1
+    assert summary["closed"][0].exit_reason == "intraday square-off"
+    # And having closed it, the same tick must not reopen anything.
+    assert summary["opened"] == []
+    assert engine.portfolio.open_positions == []
+
+
+def test_square_off_can_be_disabled(tmp_path):
+    """`null` means hold across sessions, which is what these strategies need.
+
+    Every strategy shipped here is a multi-day structure: a condor earns by
+    time passing, and `target_pct: 50` is unreachable by anything closed the
+    same afternoon. Daily square-off pays four spread crossings and STT for
+    each day the position would otherwise simply have been held.
+    """
+    engine = make_engine(tmp_path, make_chain(vol=0.15, dte=7))
+    engine.tick()
+    assert len(engine.portfolio.open_positions) == 1
+
+    # A window that would certainly be "now" if square-off were enabled.
+    engine.config.market = MarketHours(
+        open_time=time_of_day(0, 0),
+        close_time=time_of_day(23, 59, 59),
+        square_off_time=None,
+    )
+    summary = engine.tick()
+
+    assert summary["note"] != "square-off window"
+    assert summary["closed"] == []
+    assert len(engine.portfolio.open_positions) == 1
+
+
+def test_square_off_is_off_by_default():
+    assert MarketHours().square_off_time is None
+
+
+def test_an_explicit_square_off_time_still_parses(tmp_path):
+    """The default is None, so parsing cannot key off the current value."""
+    path = tmp_path / "config.yaml"
+    path.write_text('market:\n  square_off_time: "15:15"\n', encoding="utf-8")
+    assert AppConfig.load(path).market.square_off_time == time_of_day(15, 15)
+
+    path.write_text("market:\n  square_off_time: null\n", encoding="utf-8")
+    assert AppConfig.load(path).market.square_off_time is None

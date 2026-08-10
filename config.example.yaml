@@ -44,7 +44,10 @@ data:
 market:
   open_time: "09:15"
   close_time: "15:30"
-  square_off_time: "15:15"         # force-close everything at this time
+  # null = hold across sessions, exiting on target, stop, exit_dte or the
+  # settlement buffer. A time here forces the book flat daily, which
+  # contradicts every strategy shipped: they are multi-day structures.
+  square_off_time: null
 
 risk_free_rate: 0.065
 

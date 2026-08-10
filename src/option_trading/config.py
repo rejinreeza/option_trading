@@ -173,8 +173,21 @@ class StrategyConfig:
 class MarketHours:
     open_time: time = time(9, 15)
     close_time: time = time(15, 30)
-    square_off_time: time = time(15, 15)
-    """Open positions are force-closed at this time to avoid expiry/delivery risk."""
+
+    square_off_time: time | None = None
+    """Force-close the whole book daily at this time. `null` disables it.
+
+    Off by default, because it contradicts every strategy shipped here. They
+    are multi-day structures: an iron condor makes money by time passing, and
+    `target_pct: 50` cannot be reached by anything closed the same afternoon.
+    Squaring off daily pays four spread crossings and STT for each day you
+    would otherwise simply have held.
+
+    Turn it on if you want to be flat overnight. That is a real benefit with
+    `allow_naked_short` enabled, where an opening gap can move against a short
+    leg with no stop able to fire - but the cheaper answer is usually to not
+    run naked shorts rather than to force-close the defined-risk trades too.
+    """
 
 
 @dataclass
@@ -237,7 +250,10 @@ class AppConfig:
         return cfg
 
 
-def _parse_time(value: Any) -> time:
+def _parse_time(value: Any) -> time | None:
+    """Accepts "15:15", a real `time`, or None to disable the setting."""
+    if value is None:
+        return None
     if isinstance(value, time):
         return value
     parts = [int(x) for x in str(value).split(":")]
@@ -258,7 +274,9 @@ def _merge(obj: Any, raw: dict[str, Any]) -> Any:
 
         if f.name == "strategies" and isinstance(value, list):
             setattr(obj, f.name, [_strategy_from(item) for item in value])
-        elif isinstance(current, time):
+        elif f.name.endswith("_time"):
+            # Keyed on the name, not on the current value: a setting whose
+            # default is None still has to parse "15:15" when one is supplied.
             setattr(obj, f.name, _parse_time(value))
         elif is_dataclass(current) and isinstance(value, dict):
             setattr(obj, f.name, _merge(current, value))

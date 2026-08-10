@@ -460,6 +460,22 @@ above is real: straddles opened at the money whose underlyings have since run.
 Nobody chose that exposure, it accumulated, and closing positions to correct it
 is a churn decision the engine does not make for you.
 
+### Holding across sessions
+
+`market.square_off_time` is **null by default**, meaning positions are held
+until they hit a target, a stop, `exit_dte`, or the settlement buffer.
+
+Setting a time force-closes the whole book daily, and that contradicts every
+strategy shipped here. They are multi-day structures: an iron condor earns by
+time passing, and `target_pct: 50` is unreachable by anything closed the same
+afternoon. Squaring off daily pays four spread crossings and STT for each day
+the position would otherwise simply have been held.
+
+It earns its keep in one case — being flat overnight with
+`risk.allow_naked_short` enabled, where an opening gap can move against a short
+leg before any stop can fire. The cheaper answer is usually to stop running
+naked shorts rather than to force-close the defined-risk trades alongside them.
+
 ### Physical settlement
 
 NSE stock F&O is **physically settled**. A short leg finishing in the money is a
@@ -505,7 +521,7 @@ Everything lives in `config.yaml`, which overrides the defaults in
 | `execution` | Paper vs live, fill model, slippage, brokerage | [Notes on correctness](#notes-on-correctness) |
 | `filters` | Liquidity floors applied before any strategy sees a strike | — |
 | `data` | Poll interval, cache TTL, retries, concurrency, state and recording directories | [Scan budget](#scan-budget) |
-| `market` | Session open, close, and square-off times | — |
+| `market` | Session open and close; optional daily square-off | — |
 | `strategies` | Which strategies run, and every parameter each takes | [Strategies](#strategies) |
 | `replacement` | Evicting a holding for a better candidate (off by default) | [Replacing a holding](#replacing-a-holding) |
 | `risk_free_rate` | Annual rate used in Black-Scholes, ~6.5% for INR | — |
@@ -594,7 +610,7 @@ compare the fills against what you'd actually have gotten.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q     # 260 tests
+python -m pytest tests/ -q     # 265 tests
 ```
 
 No network access — everything runs against synthetic chains built from

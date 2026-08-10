@@ -874,10 +874,21 @@ class Engine:
         # 15:15" - a bare `>=` would also match 9pm and force-close the book on
         # any out-of-hours tick.
         market = self.config.market
-        in_squareoff = market.square_off_time <= now.time() <= market.close_time
+        in_squareoff = (
+            market.square_off_time is not None
+            and market.square_off_time <= now.time() <= market.close_time
+        )
 
-        if in_squareoff and self.portfolio.open_positions:
-            summary["closed"] = self.manage_exits(force_reason="intraday square-off")
+        if in_squareoff:
+            # The window blocks *entries* as well as forcing exits, and the two
+            # must not be conditional on the book being non-empty. Guarding the
+            # whole branch on `and self.portfolio.open_positions` let an empty
+            # book fall through to the entry path: the engine opened positions
+            # at 15:16, squared them off at 15:17, opened them again at 15:18,
+            # and churned every two minutes until the close - paying entry and
+            # exit charges on each cycle.
+            if self.portfolio.open_positions:
+                summary["closed"] = self.manage_exits(force_reason="intraday square-off")
             summary["note"] = "square-off window"
             return summary
 
